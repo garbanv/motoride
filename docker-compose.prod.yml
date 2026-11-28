@@ -1,0 +1,138 @@
+# MotoRide on one server (VPS): Caddy (HTTPS) → app, plus Postgres/PostGIS, object storage,
+# Valhalla routing, the map tile server and daily database backups.
+#
+#   cp .env.production.example .env.production   # fill it in
+#   scripts/data/build-region.sh iberia          # map + routing data into ./.data (first time)
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Only Caddy is reachable from outside (ports 80/443). See docs/05-deployment.md.
+name: motoride
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  caddy:
+    <<: *restart
+    image: caddy:2.8.4-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+  app:
+    <<: *restart
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_MAP_SOURCE: self
+        NEXT_PUBLIC_MAP_TILESET: ${MAP_TILESET:-iberia}
+        NEXT_PUBLIC_MAP_COVERAGE: ${MAP_COVERAGE:--9.8,35.1,4.6,44.0;-18.4,27.5,-13.2,29.6}
+        NEXT_PUBLIC_MAP_COVERAGE_NAME: ${MAP_COVERAGE_NAME:-Spain and Portugal}
+        NEXT_PUBLIC_REGISTRATION: ${REGISTRATION:-closed}
+    env_file: .env.production
+    environment:
+      APP_URL: https://${DOMAIN}
+      DATABASE_URL: postgres://motoride:${POSTGRES_PASSWORD}@db:5432/motoride
+      S3_ENDPOINT: http://s3:8333
+      S3_PUBLIC_URL: https://${DOMAIN}/media
+      S3_BUCKET: motoride-media
+      S3_REGION: us-east-1
+      S3_FORCE_PATH_STYLE: "true"
+      S3_ACCESS_KEY_ID: internal
+      S3_SECRET_ACCESS_KEY: internal
+      VALHALLA_URL: http://valhalla:8002
+      TILES_URL: http://tiles:8080
+      ROUTING_COVERAGE: ${MAP_COVERAGE:--9.8,35.1,4.6,44.0;-18.4,27.5,-13.2,29.6}
+      NEXT_PUBLIC_MAP_COVERAGE_NAME: ${MAP_COVERAGE_NAME:-Spain and Portugal}
+      NEXT_PUBLIC_REGISTRATION: ${REGISTRATION:-closed}
+    depends_on:
+      db:
+        condition: service_healthy
+      s3:
+        condition: service_started
+
+  db:
+    <<: *restart
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: motoride
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: motoride
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U motoride -d motoride"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 256mb
+
+  # Profile photos. Not exposed: Caddy serves read-only GETs under /media, the app writes internally.
+  s3:
+    <<: *restart
+    image: chrislusf/seaweedfs:4.54
+    command: server -dir=/data -s3 -s3.port=8333 -volume.max=0 -master.volumeSizeLimitMB=128
+    volumes:
+      - ./.data/s3:/data
+
+  # Routing for the home region (prebuilt by scripts/data/build-region.sh). Routes outside it go
+  # to VALHALLA_FALLBACK_URL (see .env.production).
+  valhalla:
+    <<: *restart
+    image: ghcr.io/valhalla/valhalla-scripted:3.9.1
+    environment:
+      use_tiles_ignore_pbf: "True"
+      build_elevation: "False"
+      build_admins: "False"
+      build_time_zones: "False"
+      force_rebuild: "False"
+      serve_tiles: "True"
+      server_threads: "2"
+    volumes:
+      - ./.data/valhalla:/custom_files
+
+  tiles:
+    <<: *restart
+    image: protomaps/go-pmtiles:v1.31.2
+    command: serve /data --port 8080 --cache-size 512
+    volumes:
+      - ./.data/tiles:/data:ro
+
+  # Nightly database dump into ./.data/backups (14 days kept). Copy them off the server too.
+  backup:
+    <<: *restart
+    image: postgis/postgis:16-3.4
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./.data/backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if pg_dump -h db -U motoride -d motoride --no-owner | gzip > /backups/.in-progress.sql.gz; then
+            mv /backups/.in-progress.sql.gz /backups/motoride-$$(date -u +%Y%m%d-%H%M).sql.gz && echo "backup done"
+          else
+            echo "backup failed"
+          fi
+          find /backups -name 'motoride-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,98 @@
+# MotoRide local infrastructure.
+# Ports are offset from defaults to avoid clashing with other local projects.
+# Bulky data lives in ./.data (same disk as the project); only Postgres uses a Docker volume.
+#   docker compose up -d            → db, s3, valhalla, tiles, mailpit (run the app on the host with `npm run dev`)
+#   docker compose --profile app up → also runs the app in a container
+name: motoride
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: motoride
+      POSTGRES_PASSWORD: motoride
+      POSTGRES_DB: motoride
+    ports:
+      - "5441:5432"
+    volumes:
+      # Named volume on purpose: Postgres fsyncs constantly and hangs on a USB HFS+ bind mount.
+      # It is small (<100 MB); bulky data (routing tiles, uploads) lives in ./.data.
+      - db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U motoride -d motoride"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3-compatible object storage for dev (MinIO no longer ships public images).
+  # No identities configured → accepts any credentials; dev only. Bucket created by `npm run storage:init`.
+  s3:
+    image: chrislusf/seaweedfs:4.54
+    command: server -dir=/data -s3 -s3.port=8333 -volume.max=0 -master.volumeSizeLimitMB=128
+    ports:
+      - "9100:8333"   # S3 API
+    volumes:
+      - ./.data/s3:/data
+    restart: unless-stopped
+
+  # Vector map tiles (Protomaps), served from ./.data/tiles/<name>.pmtiles as /<name>/{z}/{x}/{y}.mvt.
+  # The app proxies them at /tiles/… so they are same-origin and cacheable for offline use.
+  # Build the extract with: see README "Map tiles".
+  tiles:
+    image: protomaps/go-pmtiles:v1.31.2
+    command: serve /data --port 8080 --cache-size 256
+    ports:
+      - "8090:8080"
+    volumes:
+      - ./.data/tiles:/data:ro
+    restart: unless-stopped
+
+  # Routing engine (motorcycle costing), serving prebuilt tiles from ./.data/valhalla.
+  # Building on a USB/HFS+ disk through Docker file sharing is extremely slow: build inside a
+  # Docker volume and copy the result here (see README "Routing data").
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:3.9.1
+    environment:
+      tile_urls: ${VALHALLA_PBF_URL:-https://download.geofabrik.de/europe/alps-latest.osm.pbf}
+      use_tiles_ignore_pbf: "True"
+      build_elevation: "True"
+      build_admins: "True"
+      build_time_zones: "True"
+      build_tar: "True"
+      force_rebuild: "False"
+      serve_tiles: "True"
+      server_threads: "4"
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./.data/valhalla:/custom_files
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "1026:1025"   # SMTP
+      - "8026:8025"   # web UI
+    restart: unless-stopped
+
+  app:
+    profiles: ["app"]
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://motoride:motoride@db:5432/motoride
+      S3_ENDPOINT: http://s3:8333
+      VALHALLA_URL: http://valhalla:8002
+      TILES_URL: http://tiles:8080
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+    ports:
+      - "3010:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+
+volumes:
+  db-data:

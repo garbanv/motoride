@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="MotoRide test fixture" xmlns="http://www.topografix.com/GPX/1/1"
+     xmlns:trp="http://www.garmin.com/xmlschemas/TripExtensions/v1" xmlns:mr="https://motoride.app/xmlschemas/gpx/v1">
+  <metadata><name>E2E Montseny loop</name><desc>Fixture route for the e2e tests</desc></metadata>
+  <rte>
+    <name>E2E Montseny loop</name>
+    <rtept lat="41.689400" lon="2.489700"><name>Sant Celoni</name><extensions><trp:ViaPoint/><mr:waypoint type="START"/></extensions></rtept>
+    <rtept lat="41.792000" lon="2.432500"><name>Coll Formic</name><extensions><trp:ShapingPoint/><mr:waypoint type="VIA"/></extensions></rtept>
+    <rtept lat="41.847500" lon="2.390600"><name>Viladrau</name><desc>Lunch by the gate</desc><extensions><trp:ViaPoint/><mr:waypoint type="STOP" category="food" stopDurationS="3600"/></extensions></rtept>
+    <rtept lat="41.865000" lon="2.415500"><name>Espinelves</name><extensions><trp:ShapingPoint/><mr:waypoint type="VIA"/></extensions></rtept>
+    <rtept lat="41.930300" lon="2.254600"><name>Vic</name><extensions><trp:ViaPoint/><mr:waypoint type="DESTINATION"/></extensions></rtept>
+  </rte>
+</gpx>

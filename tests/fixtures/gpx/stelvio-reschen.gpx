@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="MotoRide test fixture" xmlns="http://www.topografix.com/GPX/1/1"
+     xmlns:trp="http://www.garmin.com/xmlschemas/TripExtensions/v1" xmlns:mr="https://motoride.app/xmlschemas/gpx/v1">
+  <metadata><name>E2E Stelvio and Reschen</name><desc>Fixture route for Phase 2 tests</desc></metadata>
+  <rte>
+    <name>E2E Stelvio and Reschen</name>
+    <rtept lat="46.466900" lon="10.370700"><name>Bormio</name><extensions><trp:ViaPoint/><mr:waypoint type="START"/></extensions></rtept>
+    <rtept lat="46.528700" lon="10.453200"><name>Passo dello Stelvio</name><extensions><trp:ShapingPoint/><mr:waypoint type="VIA"/></extensions></rtept>
+    <rtept lat="46.671600" lon="10.555200"><name>Glurns</name><desc>Lunch by the gate</desc><extensions><trp:ViaPoint/><mr:waypoint type="STOP" category="food" stopDurationS="3600"/></extensions></rtept>
+    <rtept lat="46.835200" lon="10.531700"><name>Reschenpass</name><extensions><trp:ShapingPoint/><mr:waypoint type="VIA"/></extensions></rtept>
+    <rtept lat="46.891300" lon="10.502100"><name>Nauders</name><extensions><trp:ViaPoint/><mr:waypoint type="DESTINATION"/></extensions></rtept>
+  </rte>
+</gpx>

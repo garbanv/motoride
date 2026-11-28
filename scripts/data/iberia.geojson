@@ -1,0 +1,11 @@
+{
+  "type": "Feature",
+  "properties": { "name": "Spain, Portugal and Andorra (mainland, Balearics, Ceuta, Melilla, Canaries)" },
+  "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+      [[[-9.8, 35.1], [4.6, 35.1], [4.6, 44.0], [-9.8, 44.0], [-9.8, 35.1]]],
+      [[[-18.4, 27.5], [-13.2, 27.5], [-13.2, 29.6], [-18.4, 29.6], [-18.4, 27.5]]]
+    ]
+  }
+}

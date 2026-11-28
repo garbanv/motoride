@@ -1,0 +1,126 @@
+# MotoRide on Coolify (Docker Compose build pack). See docs/05-deployment.md → "Deploying with Coolify".
+#
+# Differences from docker-compose.prod.yml:
+#  - No Caddy: Coolify's own proxy handles HTTPS and the domain. Set the domain on the "app"
+#    service in Coolify as https://your-domain:3000 (the :3000 tells Coolify the container port).
+#  - The app serves /tiles (proxied to the tile server) and /media (read-only photos) itself.
+#  - Settings come from Coolify's Environment Variables page instead of a .env file.
+#  - Map + routing data live in a fixed folder on the server (DATA_DIR, default /opt/motoride-data)
+#    because they are too big for git. Build them there once with scripts/data/build-region.sh.
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_MAP_SOURCE: self
+        NEXT_PUBLIC_MAP_TILESET: ${MAP_TILESET:-iberia}
+        NEXT_PUBLIC_MAP_COVERAGE: ${MAP_COVERAGE:--9.8,35.1,4.6,44.0;-18.4,27.5,-13.2,29.6}
+        NEXT_PUBLIC_MAP_COVERAGE_NAME: ${MAP_COVERAGE_NAME:-Spain and Portugal}
+        NEXT_PUBLIC_REGISTRATION: ${REGISTRATION:-closed}
+        TILES_URL: http://tiles:8080
+    expose:
+      - "3000"
+    environment:
+      APP_URL: https://${DOMAIN:?set DOMAIN}
+      DATABASE_URL: postgres://motoride:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/motoride
+      S3_ENDPOINT: http://s3:8333
+      S3_PUBLIC_URL: https://${DOMAIN}/media
+      S3_BUCKET: motoride-media
+      S3_REGION: us-east-1
+      S3_FORCE_PATH_STYLE: "true"
+      S3_ACCESS_KEY_ID: internal
+      S3_SECRET_ACCESS_KEY: internal
+      VALHALLA_URL: http://valhalla:8002
+      ROUTING_COVERAGE: ${MAP_COVERAGE:--9.8,35.1,4.6,44.0;-18.4,27.5,-13.2,29.6}
+      NEXT_PUBLIC_MAP_COVERAGE_NAME: ${MAP_COVERAGE_NAME:-Spain and Portugal}
+      NEXT_PUBLIC_REGISTRATION: ${REGISTRATION:-closed}
+      VALHALLA_FALLBACK_URL: ${VALHALLA_FALLBACK_URL:-https://valhalla1.openstreetmap.de}
+      VALHALLA_FALLBACK_API_KEY: ${VALHALLA_FALLBACK_API_KEY:-}
+      GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-MotoRide/0.1 (personal route planner)}
+      PHOTON_URL: ${PHOTON_URL:-https://photon.komoot.io}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-MotoRide <no-reply@example.com>}
+    depends_on:
+      db:
+        condition: service_healthy
+      s3:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: motoride
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: motoride
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U motoride -d motoride"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 256mb
+    restart: unless-stopped
+
+  # Profile photos. Internal only: the app writes to it and serves public photos under /media.
+  s3:
+    image: chrislusf/seaweedfs:4.54
+    command: server -dir=/data -s3 -s3.port=8333 -volume.max=0 -master.volumeSizeLimitMB=128
+    volumes:
+      - ${DATA_DIR:-/opt/motoride-data}/s3:/data
+    restart: unless-stopped
+
+  # Routing for the home region (prebuilt into DATA_DIR/valhalla). Other areas use VALHALLA_FALLBACK_URL.
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:3.9.1
+    environment:
+      use_tiles_ignore_pbf: "True"
+      build_elevation: "False"
+      build_admins: "False"
+      build_time_zones: "False"
+      force_rebuild: "False"
+      serve_tiles: "True"
+      server_threads: "2"
+    volumes:
+      - ${DATA_DIR:-/opt/motoride-data}/valhalla:/custom_files
+    restart: unless-stopped
+
+  tiles:
+    image: protomaps/go-pmtiles:v1.31.2
+    command: serve /data --port 8080 --cache-size 512
+    volumes:
+      - ${DATA_DIR:-/opt/motoride-data}/tiles:/data:ro
+    restart: unless-stopped
+
+  # Nightly database dump into DATA_DIR/backups (14 days kept). Copy them off the server too.
+  backup:
+    image: postgis/postgis:16-3.4
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ${DATA_DIR:-/opt/motoride-data}/backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if pg_dump -h db -U motoride -d motoride --no-owner | gzip > /backups/.in-progress.sql.gz; then
+            mv /backups/.in-progress.sql.gz /backups/motoride-$$(date -u +%Y%m%d-%H%M).sql.gz && echo "backup done"
+          else
+            echo "backup failed"
+          fi
+          find /backups -name 'motoride-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db-data:
