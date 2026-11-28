@@ -32,10 +32,16 @@ export class RegionalRoutingProvider implements RoutingProvider {
     try {
       return await provider.route(waypoints, options, extra);
     } catch (err) {
-      // The home region is a set of boxes, so its edges include a bit of the neighbours (e.g. southern
-      // France). If our data has no road there, ask the worldwide service before giving up.
-      if (provider === this.local && this.fallback && err instanceof RoutingError && (err.code === "unreachable_point" || err.code === "no_route")) {
-        return this.fallback.route(waypoints, options, extra);
+      if (provider === this.local && this.fallback && err instanceof RoutingError) {
+        // The home region is a set of boxes, so its edges include a bit of the neighbours (e.g. southern
+        // France). If our data has no road there, ask the worldwide service before giving up.
+        if (err.code === "unreachable_point" || err.code === "no_route") return this.fallback.route(waypoints, options, extra);
+        // Home engine down or still without data (e.g. a fresh server before the region is built):
+        // keep riders routing through the worldwide service, but say so in the logs.
+        if (err.code === "unavailable") {
+          console.warn(`[routing] home engine unavailable (${err.message}); using ${this.fallback.id}`);
+          return this.fallback.route(waypoints, options, extra);
+        }
       }
       throw err;
     }

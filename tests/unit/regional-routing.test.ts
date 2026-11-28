@@ -44,8 +44,18 @@ describe("home region + worldwide routing", () => {
     await expect(r.route([wp(2.17, 41.39), wp(2.35, 48.86)], opts)).rejects.toMatchObject({ code: "outside_area" });
   });
 
-  it("does not hide real errors from the home engine", async () => {
+  it("keeps routing through the worldwide service while the home engine is down", async () => {
     const r = new RegionalRoutingProvider(fake("local", "unavailable").p, IBERIA, fake("world").p);
+    expect((await r.route([wp(2.17, 41.39), wp(2.82, 41.98)], opts))[0]!.provider).toBe("world");
+  });
+
+  it("does not hide real errors from the home engine", async () => {
+    const r = new RegionalRoutingProvider(fake("local", "bad_request").p, IBERIA, fake("world").p);
+    await expect(r.route([wp(2.17, 41.39), wp(2.82, 41.98)], opts)).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("reports a home-engine outage when there is no worldwide service", async () => {
+    const r = new RegionalRoutingProvider(fake("local", "unavailable").p, IBERIA, null);
     await expect(r.route([wp(2.17, 41.39), wp(2.82, 41.98)], opts)).rejects.toMatchObject({ code: "unavailable" });
   });
 });
